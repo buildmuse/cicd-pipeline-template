@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ---- Build stage ----
-FROM eclipse-temurin:21-jdk-alpine AS build
+FROM eclipse-temurin:25-jdk-alpine AS build
 WORKDIR /workspace
 COPY pom.xml .
 COPY src ./src
