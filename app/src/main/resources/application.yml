@@ -1,0 +1,34 @@
+spring:
+  application:
+    name: cicd-template-app
+  datasource:
+    # Externalized — never compile env into the image. Injected from
+    # AWS Secrets Manager (or your platform's equivalent) at runtime.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/app}
+    username: ${DB_USER:app}
+    password: ${DB_PASSWORD:app}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      git_sha: ${GIT_SHA:unknown}

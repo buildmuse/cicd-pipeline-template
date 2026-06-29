@@ -1,0 +1,9 @@
+environment           = "staging"
+desired_count         = 2
+cluster_arn           = "arn:aws:ecs:us-east-1:000000000000:cluster/opspuls-staging"
+subnet_ids            = ["subnet-aaa", "subnet-bbb"]
+security_group_id     = "sg-staging"
+execution_role_arn    = "arn:aws:iam::000000000000:role/ecs-exec-staging"
+task_role_arn         = "arn:aws:iam::000000000000:role/ecs-task-staging"
+secrets_arn           = "arn:aws:secretsmanager:us-east-1:000000000000:secret:opspuls/staging/db"
+blue_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/blue-staging"

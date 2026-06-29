@@ -1,0 +1,11 @@
+environment           = "production"
+desired_count         = 4
+cpu                   = "1024"
+memory                = "2048"
+cluster_arn           = "arn:aws:ecs:us-east-1:111111111111:cluster/opspuls-prod"
+subnet_ids            = ["subnet-ccc", "subnet-ddd", "subnet-eee"]
+security_group_id     = "sg-prod"
+execution_role_arn    = "arn:aws:iam::111111111111:role/ecs-exec-prod"
+task_role_arn         = "arn:aws:iam::111111111111:role/ecs-task-prod"
+secrets_arn           = "arn:aws:secretsmanager:us-east-1:111111111111:secret:opspuls/production/db"
+blue_target_group_arn = "arn:aws:elasticloadbalancing:us-east-1:111111111111:targetgroup/blue-prod"

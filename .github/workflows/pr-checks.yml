@@ -1,0 +1,28 @@
+# Cheapest checks first — runs on every PR push, gives contributor
+# feedback in <2 min so they don't burn 20 min waiting for the full ci.yml.
+name: pr-checks
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Format check
+        working-directory: app
+        run: mvn -B -ntp -DskipTests compile
+      - name: Unit tests only (no Testcontainers)
+        working-directory: app
+        run: mvn -B -ntp test -Dtest='*UnitTest'

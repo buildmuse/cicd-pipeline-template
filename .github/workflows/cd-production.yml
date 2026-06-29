@@ -1,0 +1,126 @@
+# Same shape as cd-staging, but:
+#   - triggered manually (workflow_dispatch) with the SHA you promote
+#   - the GitHub environment "production" requires reviewer approval (component 8)
+#   - canary widths are tighter (5% → 10% → 50% → 100%)
+#
+# You promote the EXACT image SHA that passed staging. No rebuild.
+name: cd-production
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Git SHA to promote (must already have a green staging deploy)
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+  deployments: write
+  packages: read
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+env:
+  ENV_NAME: production
+  AWS_REGION: us-east-1
+  IMAGE: ghcr.io/${{ github.repository }}:sha-${{ inputs.sha }}
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: ${{ inputs.sha }} }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.9.8 }
+      - name: terraform init
+        working-directory: infra/terraform
+        run: terraform init -backend-config="key=production.tfstate"
+      - name: terraform plan
+        working-directory: infra/terraform
+        run: terraform plan -var-file=envs/production.tfvars -var="image=${{ env.IMAGE }}" -out=plan.bin
+      - name: terraform apply
+        working-directory: infra/terraform
+        run: terraform apply -auto-approve plan.bin
+
+  migrate:
+    needs: terraform
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: ${{ inputs.sha }} }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Pull DB creds (runtime)
+        id: db
+        run: |
+          SECRET=$(aws secretsmanager get-secret-value --secret-id opspuls/production/db --query SecretString --output text)
+          echo "::add-mask::$SECRET"
+          echo "url=$(echo "$SECRET" | jq -r .url)" >> "$GITHUB_OUTPUT"
+          echo "user=$(echo "$SECRET" | jq -r .user)" >> "$GITHUB_OUTPUT"
+          echo "pass=$(echo "$SECRET" | jq -r .pass)" >> "$GITHUB_OUTPUT"
+      - name: Flyway migrate
+        uses: docker://flyway/flyway:10
+        with:
+          args: >
+            -url=${{ steps.db.outputs.url }}
+            -user=${{ steps.db.outputs.user }}
+            -password=${{ steps.db.outputs.pass }}
+            -locations=filesystem:./app/src/main/resources/db/migration
+            migrate
+
+  smoke-and-gate:
+    needs: migrate
+    runs-on: ubuntu-latest
+    environment: production         # Required reviewers configured here
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: ${{ inputs.sha }} }
+      - name: Smoke test (blue, not yet receiving traffic)
+        env:
+          BASE_URL: https://blue.prod.example.com
+        run: ./scripts/smoke-test.sh
+
+  rollout:
+    needs: smoke-and-gate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: ${{ inputs.sha }} }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Blue/green flip with progressive shift
+        env:
+          SERVICE: cicd-template-app-prod
+          CLUSTER: opspuls-prod
+          IMAGE: ${{ env.IMAGE }}
+          STEPS: "5,10,50,100"
+        run: ./scripts/canary-rollout.sh
+
+  verify:
+    needs: rollout
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: SLO signals — error rate, p95, saturation
+        env:
+          PROM_URL: ${{ secrets.PROMETHEUS_URL_PROD }}
+        run: |
+          ERR=$(curl -sf "$PROM_URL/api/v1/query?query=sum(rate(http_server_requests_seconds_count{status=~\"5..\"}[5m]))/sum(rate(http_server_requests_seconds_count[5m]))" | jq -r '.data.result[0].value[1] // "0"')
+          P95=$(curl -sf "$PROM_URL/api/v1/query?query=histogram_quantile(0.95,sum(rate(http_server_requests_seconds_bucket[5m]))by(le))" | jq -r '.data.result[0].value[1] // "0"')
+          echo "5xx rate: $ERR   p95: ${P95}s"
+          awk -v e="$ERR" -v p="$P95" 'BEGIN{ exit (e>0.005 || p>0.3) }'

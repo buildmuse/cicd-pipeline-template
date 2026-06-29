@@ -1,0 +1,4 @@
+*                  @buildmuse
+/.github/          @buildmuse
+/infra/terraform/  @buildmuse
+/app/src/main/resources/db/migration/ @buildmuse

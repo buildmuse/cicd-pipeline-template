@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS widget (
+    id   BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL
+);
